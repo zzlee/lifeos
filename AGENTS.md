@@ -23,7 +23,6 @@
 - Auth is **required**: a session cookie or an API key (`Authorization: Bearer <key>`). Create keys in the UI (Settings → API Keys, backed by `POST /api/auth/keys`).
 - For clients that cannot send headers (e.g. the Gemini web app), the same API key may be embedded in the URL as `/api/mcp?token=<key>` or `/api/mcp/<key>`; it is stripped before the MCP handler runs.
 - The `X-LifeOS-User-Id/Email/Name` headers are **not** trusted unless `ALLOW_HEADER_AUTH=true` (local dev/test only) — otherwise they are a forgeable auth bypass.
-- The `line_*` tools read/delete an **instance-wide** archive (`line_messages` has no `user_id`), not a per-user one.
 
 ## Environment and local data
 - Worker uses D1 binding `DB`; initialize local DB with: `npx wrangler d1 execute lifeos-db --local --file=schema.sql`.

@@ -57,6 +57,3 @@ The current repository contains:
 
 ### External Integrations
 - `GET /api/test-external`
-- `GET /api/line/rooms`
-- `GET /api/line/rooms/:roomType/:roomId/messages`
-- `POST /api/line/webhook`

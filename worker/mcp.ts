@@ -19,11 +19,6 @@ import {
   updateHealthRecord,
   deleteHealthRecord,
   getHealthById,
-  listLineRooms,
-  listLineGroups,
-  getLineMessages,
-  exportLineMessages,
-  deleteLineMessages,
   getVaultItems,
   createVaultItem,
   exportVault
@@ -423,98 +418,6 @@ export function createMcpServer() {
       }
       if (!env.VAULT_MASTER_KEY) throw new Error("Vault master key not configured");
       return toText(await exportVault(env.DB, user, env.VAULT_MASTER_KEY));
-    }
-  );
-
-  // --- LINE chat tools ---
-  server.registerTool(
-    "line_rooms_ls",
-    {
-      description:
-        "List all LINE chat rooms with summary of last messages and resolved group names. NOTE: the LINE archive is instance-wide (shared across all users), not per-user.",
-      inputSchema: z.object({}),
-    },
-    async (_, ctx) => {
-      const { env } = getAuthContext(ctx);
-      if (!env.DB) throw new Error("Database not bound");
-      return toText(await listLineRooms(env.DB, env.LINE_CHANNEL_ACCESS_TOKEN));
-    }
-  );
-
-  server.registerTool(
-    "line_groups_ls",
-    {
-      description:
-        "List or query LINE chat room group names from chat history. NOTE: the LINE archive is instance-wide (shared across all users), not per-user.",
-      inputSchema: z.object({
-        query: z.string().optional().describe("Filter by group name or group ID keyword"),
-        limit: z.number().int().min(1).max(500).optional().describe("Limit number of entries (1-500, default 50)"),
-        offset: z.number().int().min(0).max(100000).optional().describe("Offset for pagination"),
-      }),
-    },
-    async ({ query, limit, offset }, ctx) => {
-      const { env } = getAuthContext(ctx);
-      if (!env.DB) throw new Error("Database not bound");
-      return toText(await listLineGroups(env.DB, env.LINE_CHANNEL_ACCESS_TOKEN, { query, limit, offset }));
-    }
-  );
-
-  server.registerTool(
-    "line_messages_ls",
-    {
-      description: "Get archived messages for a specific LINE chat room",
-      inputSchema: z.object({
-        roomType: z.enum(["user", "group", "room"]).describe("Room type (user, group, room)"),
-        roomId: z.string().describe("Room ID"),
-        limit: z.number().int().min(1).max(500).optional().describe("Limit number of entries (1-500, default 50)"),
-        offset: z.number().int().min(0).max(100000).optional().describe("Offset for pagination"),
-      }),
-    },
-    async ({ roomType, roomId, limit, offset }, ctx) => {
-      const { env } = getAuthContext(ctx);
-      if (!env.DB) throw new Error("Database not bound");
-      return toText(await getLineMessages(env.DB, roomType, roomId, limit ?? 50, offset ?? 0));
-    }
-  );
-
-  server.registerTool(
-    "line_messages_export",
-    {
-      description:
-        "Export archived LINE chat messages filtered by time range and optional room. NOTE: the LINE archive is instance-wide (shared across all users). Date filters are inclusive; a date-only endDate includes the whole day. Results are capped at 500 rows per call.",
-      inputSchema: z.object({
-        startDate: z.string().optional().describe("Start date/time filter (YYYY-MM-DD or ISO string)"),
-        endDate: z.string().optional().describe("End date/time filter (YYYY-MM-DD or ISO string, inclusive)"),
-        roomType: z.enum(["user", "group", "room"]).optional().describe("Room type filter (user, group, room)"),
-        roomId: z.string().optional().describe("Room ID filter"),
-        limit: z.number().int().min(1).max(500).optional().describe("Max rows to return (1-500, default 500)"),
-        offset: z.number().int().min(0).max(100000).optional().describe("Offset for pagination"),
-      }),
-    },
-    async ({ startDate, endDate, roomType, roomId, limit, offset }, ctx) => {
-      const { env } = getAuthContext(ctx);
-      if (!env.DB) throw new Error("Database not bound");
-      return toText(await exportLineMessages(env.DB, { startDate, endDate, roomType, roomId, limit: limit ?? 500, offset }));
-    }
-  );
-
-  server.registerTool(
-    "line_messages_delete",
-    {
-      description:
-        "Permanently delete archived LINE chat messages filtered by time range and/or room. At least one filter (startDate, endDate, roomType, roomId) is required. NOTE: this is instance-wide (shared across all users) and irreversible.",
-      inputSchema: z.object({
-        startDate: z.string().optional().describe("Start date/time filter (YYYY-MM-DD or ISO string)"),
-        endDate: z.string().optional().describe("End date/time filter (YYYY-MM-DD or ISO string)"),
-        roomType: z.enum(["user", "group", "room"]).optional().describe("Room type filter (user, group, room)"),
-        roomId: z.string().optional().describe("Room ID filter"),
-      }),
-    },
-    async ({ startDate, endDate, roomType, roomId }, ctx) => {
-      const { env } = getAuthContext(ctx);
-      if (!env.DB) throw new Error("Database not bound");
-      const result = await deleteLineMessages(env.DB, { startDate, endDate, roomType, roomId });
-      return toText({ ok: true, message: `Deleted ${result.deletedCount} chat message(s).`, deletedCount: result.deletedCount });
     }
   );
 
