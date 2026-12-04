@@ -9,8 +9,6 @@ import type {
   SessionResponse,
   VaultExportResponse,
   VaultSecretResponse,
-  LineRoomsResponse,
-  LineMessagesResponse,
   DatabaseSizeResponse,
 } from "../shared/contracts";
 import { runLifeAgentLoop } from "./agent";
@@ -24,9 +22,7 @@ import {
 } from "./auth";
 import type { Env } from "./env";
 import { decryptSecret, encryptSecret } from "./crypto";
-import { replyLine, verifyLineSignature, getBotInfo, getGroupSummary, getGroupMemberProfile, getRoomMemberProfile, getUserProfile } from "./line";
-import { handleLineMessage } from "./lineCommands";
-import { getDashboardSnapshot, getVaultSecret, getVaultItems, createVaultItem, exportVault, maskSecret, getJournals, createJournal, updateJournal, deleteJournal, getExpenses, exportExpenses, deleteExpensesByRange, createExpense, updateExpense, deleteExpense, getHealthRecords, createHealthRecord, updateHealthRecord, deleteHealthRecord, saveLineMessage, listLineRooms, getLineMessages, exportLineMessages, deleteLineMessages, getDatabaseSize } from "./repository";
+import { getDashboardSnapshot, getVaultSecret, getVaultItems, createVaultItem, exportVault, maskSecret, getJournals, createJournal, updateJournal, deleteJournal, getExpenses, exportExpenses, deleteExpensesByRange, createExpense, updateExpense, deleteExpense, getHealthRecords, createHealthRecord, updateHealthRecord, deleteHealthRecord, getDatabaseSize } from "./repository";
 import { mcpHandler } from "./mcp";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -227,7 +223,7 @@ const handleMcpRequest = async (c: any) => {
 
   // The MCP endpoint is authenticated with a session cookie or a Bearer API key.
   // Previously an unauthenticated caller silently fell back to a default user,
-  // which exposed the endpoint (and the shared LINE archive) to anyone who knew
+  // which exposed the endpoint to anyone who knew
   // the URL. For clients that cannot send custom headers (e.g. the Gemini web
   // app), the same API key may instead be embedded in the URL as
   // `/api/mcp?token=<key>` or `/api/mcp/<key>`, treated exactly like
@@ -626,196 +622,6 @@ app.delete("/api/health/:id", async (c) => {
 
   await deleteHealthRecord(c.env.DB, healthId, session.user);
   return c.json({ ok: true });
-});
-
-app.get("/api/line/rooms", async (c) => {
-  const session = await resolveSession(c.env, c.req.raw.headers);
-  if (!session.authenticated || !session.user) return c.json({ error: "Unauthorized" }, 401);
-  if (!c.env.DB) return c.json({ error: "Database not bound" }, 500);
-
-  const token = c.env.LINE_CHANNEL_ACCESS_TOKEN;
-  const rooms = await listLineRooms(c.env.DB);
-
-  let botUserId: string | null = null;
-  if (token) {
-    try {
-      botUserId = (await getBotInfo(token)).userId;
-    } catch {
-      botUserId = null;
-    }
-  }
-
-  // Resolve group display names from the LINE API (best-effort, parallel).
-  const roomsWithNames = await Promise.all(
-    rooms.map(async (r) => {
-      let name: string | null = null;
-      if (r.roomType === "group" && token) {
-        try {
-          const summary = await getGroupSummary(token, r.roomId);
-          name = summary.groupName;
-        } catch {
-          name = null;
-        }
-      }
-      return { ...r, name };
-    })
-  );
-
-  return c.json({ rooms: roomsWithNames, botUserId } satisfies LineRoomsResponse);
-});
-
-app.get("/api/line/messages/export", async (c) => {
-  const session = await resolveSession(c.env, c.req.raw.headers);
-  if (!session.authenticated || !session.user) return c.json({ error: "Unauthorized" }, 401);
-  if (!c.env.DB) return c.json({ error: "Database not bound" }, 500);
-
-  const startDate = c.req.query("startDate");
-  const endDate = c.req.query("endDate");
-  const roomType = c.req.query("roomType");
-  const roomId = c.req.query("roomId");
-  const limit = c.req.query("limit") ? Number(c.req.query("limit")) : undefined;
-  const offset = c.req.query("offset") ? Number(c.req.query("offset")) : undefined;
-
-  const messages = await exportLineMessages(c.env.DB, { startDate, endDate, roomType, roomId, limit, offset });
-  return c.json({ messages });
-});
-
-app.delete("/api/line/messages", async (c) => {
-  const session = await resolveSession(c.env, c.req.raw.headers);
-  if (!session.authenticated || !session.user) return c.json({ error: "Unauthorized" }, 401);
-  if (!c.env.DB) return c.json({ error: "Database not bound" }, 500);
-
-  const startDate = c.req.query("startDate");
-  const endDate = c.req.query("endDate");
-  const roomType = c.req.query("roomType");
-  const roomId = c.req.query("roomId");
-
-  try {
-    const result = await deleteLineMessages(c.env.DB, { startDate, endDate, roomType, roomId });
-    return c.json(result);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return c.json({ ok: false, error: message }, 400);
-  }
-});
-
-app.get("/api/line/rooms/:roomType/:roomId/messages", async (c) => {
-  const session = await resolveSession(c.env, c.req.raw.headers);
-  if (!session.authenticated || !session.user) return c.json({ error: "Unauthorized" }, 401);
-  if (!c.env.DB) return c.json({ error: "Database not bound" }, 500);
-
-  const roomType = c.req.param("roomType");
-  const roomId = c.req.param("roomId");
-  if (!["user", "group", "room"].includes(roomType)) {
-    return c.json({ error: "roomType must be user, group or room" }, 400);
-  }
-  const rawLimit = Number(c.req.query("limit") || 100);
-  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 200) : 100;
-  const rawOffset = Number(c.req.query("offset") || 0);
-  const offset = Number.isFinite(rawOffset) ? Math.max(Math.floor(rawOffset), 0) : 0;
-
-  const messages = await getLineMessages(c.env.DB, roomType, roomId, limit, offset);
-
-  let botUserId: string | null = null;
-  const token = c.env.LINE_CHANNEL_ACCESS_TOKEN;
-  if (token) {
-    try {
-      botUserId = (await getBotInfo(token)).userId;
-    } catch {
-      botUserId = null;
-    }
-  }
-
-  // Resolve user display names and profile pictures from the LINE API.
-  const uniqueIds = [...new Set(messages.map((m) => m.userId).filter((id): id is string => !!id))];
-  const profiles = new Map<string, { displayName?: string; pictureUrl?: string }>();
-
-  if (token && uniqueIds.length > 0) {
-    await Promise.all(
-      uniqueIds.map(async (id) => {
-        try {
-          const profile =
-            roomType === "group"
-              ? await getGroupMemberProfile(token, roomId, id)
-              : roomType === "room"
-                ? await getRoomMemberProfile(token, roomId, id)
-                : await getUserProfile(token, id);
-          profiles.set(id, { displayName: profile.displayName, pictureUrl: profile.pictureUrl });
-        } catch {
-          // If profile fetch fails (e.g. user left group, bot blocked), fallback to empty.
-          profiles.set(id, {});
-        }
-      })
-    );
-  }
-
-  const messagesWithProfiles = messages.map((m) => {
-    const profile = m.userId ? profiles.get(m.userId) : null;
-    return {
-      ...m,
-      userName: profile?.displayName,
-      pictureUrl: profile?.pictureUrl,
-    };
-  });
-
-  return c.json({ messages: messagesWithProfiles, botUserId } satisfies LineMessagesResponse);
-});
-
-app.post("/api/line/webhook", async (c) => {
-  if (!c.env.LINE_CHANNEL_SECRET || !c.env.LINE_CHANNEL_ACCESS_TOKEN) {
-    return c.json({ error: "Line configuration missing" }, 500);
-  }
-
-  const signature = c.req.header("x-line-signature");
-  const body = await c.req.text();
-
-  const valid = await verifyLineSignature(c.env.LINE_CHANNEL_SECRET, body, signature);
-  if (!valid) return c.text("Invalid signature", 401);
-
-  const events = JSON.parse(body).events;
-  const handles = events
-    .filter((event: any) => event.type === "message")
-    .map(async (event: any) => {
-      // 1. Archive every message into the line_messages table (deduped by line_message_id).
-      const isText = event.message?.type === "text";
-      const isSlashCommand = isText && typeof event.message.text === "string" && event.message.text.trim().startsWith("/");
-
-      if (c.env.DB && !isSlashCommand) {
-        const source = event.source ?? {};
-        const roomType: string = source.type === "group" || source.type === "room" ? source.type : "user";
-        const roomId: string | undefined =
-          source.type === "group" ? source.groupId : source.type === "room" ? source.roomId : source.userId;
-        try {
-          await saveLineMessage(c.env.DB, {
-            roomType: roomType as "user" | "group" | "room",
-            roomId: roomId ?? "unknown",
-            userId: source.userId ?? null,
-            messageType: event.message?.type ?? "unknown",
-            text: event.message?.type === "text" ? (event.message.text ?? null) : null,
-            lineMessageId: event.message?.id ?? null,
-            createdAt: event.timestamp ? new Date(event.timestamp).toISOString() : new Date().toISOString(),
-          });
-        } catch (saveErr: any) {
-          console.error("LINE message archive failed:", saveErr);
-        }
-      }
-
-      // 2. Reply only to slash commands; everything else is archived silently.
-      if (event.message?.type === "text") {
-        const commandMessages = await handleLineMessage(c.env, event);
-        if (commandMessages) {
-          try {
-            await replyLine(c.env.LINE_CHANNEL_ACCESS_TOKEN!, event.replyToken, commandMessages);
-          } catch (replyErr: any) {
-            console.error("LINE reply failed:", replyErr);
-          }
-        }
-      }
-    });
-
-  await Promise.all(handles);
-
-  return c.text("OK");
 });
 
 app.notFound(async (c) => {

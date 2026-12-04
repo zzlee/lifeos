@@ -683,24 +683,6 @@
           "401": { "description": "Unauthorized" }
         }
       }
-    },
-    "/api/line/webhook": {
-      "post": {
-        "summary": "LINE Webhook",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "text/plain": {
-                "schema": { "type": "string", "example": "OK" }
-              }
-            }
-          },
-          "400": { "description": "Bad request" },
-          "401": { "description": "Invalid signature" },
-          "500": { "description": "Internal server error" }
-        }
-      }
     }
   },
   "components": {

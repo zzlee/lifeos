@@ -24,8 +24,6 @@ export type Env = {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
-  LINE_CHANNEL_SECRET?: string;
-  LINE_CHANNEL_ACCESS_TOKEN?: string;
   ALLOWED_ORIGINS?: string;
   /**
    * SECURITY: when set to "true", unsigned X-LifeOS-User-* headers are trusted
