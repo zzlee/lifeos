@@ -40,7 +40,75 @@ function toText(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
 }
 
-const today = () => new Date().toLocaleDateString("sv-SE");
+/**
+ * Today's date (YYYY-MM-DD) in the user's timezone. The Worker runtime runs
+ * in UTC, so a bare `toLocaleDateString` would report yesterday during the
+ * user's early morning (e.g. 05:51 in Asia/Taipei is still the previous UTC
+ * day).
+ */
+export function todayInTimeZone(timeZone: string | undefined, now: Date = new Date()): string {
+  try {
+    return now.toLocaleDateString("sv-SE", { timeZone: timeZone || "UTC" });
+  } catch {
+    return now.toLocaleDateString("sv-SE", { timeZone: "UTC" });
+  }
+}
+
+/**
+ * Resolve the `date` stored for a health record to a full UTC ISO timestamp,
+ * matching what the web UI and the internal agent store.
+ *
+ * - Omitted: the current time (not just today's date).
+ * - With `Z` or an explicit offset: normalized to UTC.
+ * - Naive datetime (`YYYY-MM-DDTHH:mm[:ss]`): interpreted in the user's
+ *   timezone, since callers naturally report their local measurement time.
+ * - Date only (`YYYY-MM-DD`): noon in the user's timezone, so the displayed
+ *   calendar date is preserved in every timezone.
+ */
+export function resolveHealthRecordDate(
+  date: string | undefined,
+  timeZone: string | undefined,
+  now: Date = new Date(),
+): string {
+  if (!date) return now.toISOString();
+
+  const value = date.trim();
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) throw new Error(`Invalid date: ${date}`);
+    return parsed.toISOString();
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/.exec(value);
+  if (!match) throw new Error(`Invalid date: ${date}`);
+
+  const [, year, month, day, hour = "12", minute = "00", second = "00", millis = "0"] = match;
+  const localAsUtc = new Date(
+    Date.UTC(+year, +month - 1, +day, +hour, +minute, +second, +millis.padEnd(3, "0")),
+  );
+  // Reject overflow dates such as 2026-02-30 instead of silently rolling over.
+  if (
+    localAsUtc.getUTCFullYear() !== +year ||
+    localAsUtc.getUTCMonth() !== +month - 1 ||
+    localAsUtc.getUTCDate() !== +day ||
+    localAsUtc.getUTCHours() !== +hour ||
+    localAsUtc.getUTCMinutes() !== +minute ||
+    localAsUtc.getUTCSeconds() !== +second
+  ) {
+    throw new Error(`Invalid date: ${date}`);
+  }
+
+  try {
+    const targetLocal = localAsUtc
+      .toLocaleString("sv-SE", { timeZone: timeZone || "Asia/Taipei" })
+      .replace(" ", "T");
+    const offset = new Date(`${targetLocal}Z`).getTime() - localAsUtc.getTime();
+    return new Date(localAsUtc.getTime() - offset).toISOString();
+  } catch {
+    // Unknown timezone: treat the naive value as UTC rather than failing.
+    return localAsUtc.toISOString();
+  }
+}
 
 export function createMcpServer() {
   const server = new McpServer({
@@ -177,7 +245,7 @@ export function createMcpServer() {
         amount: z.number().describe("Amount"),
         category: z.string().describe("Category"),
         note: z.string().optional().describe("Note"),
-        date: z.string().optional().describe("Date (YYYY-MM-DD)"),
+        date: z.string().optional().describe("Date (YYYY-MM-DD; omit for today in your timezone)"),
       }),
     },
     async ({ amount, category, note, date }, ctx) => {
@@ -187,7 +255,7 @@ export function createMcpServer() {
         amount: Number(amount),
         category,
         note: note || "",
-        date: date || today(),
+        date: date || todayInTimeZone(user.timezone),
       });
       return toText({ ok: true, message: "Expense created successfully!" });
     }
@@ -301,7 +369,7 @@ export function createMcpServer() {
         dia: z.number().describe("Diastolic pressure"),
         hr: z.number().describe("Heart rate"),
         weight: z.number().optional().describe("Weight (kg)"),
-        date: z.string().optional().describe("Date (YYYY-MM-DD)"),
+        date: z.string().optional().describe("Measurement time as an ISO 8601 timestamp (e.g. 2026-12-12T05:51:57+08:00); a naive datetime or YYYY-MM-DD is read in your timezone. Omit for the current time."),
       }),
     },
     async ({ sys, dia, hr, weight, date }, ctx) => {
@@ -312,7 +380,7 @@ export function createMcpServer() {
         dia: Number(dia),
         hr: Number(hr),
         weight: weight !== undefined ? Number(weight) : undefined,
-        date: date || today(),
+        date: resolveHealthRecordDate(date, user.timezone),
       });
       return toText({ ok: true, message: "Health record created successfully!" });
     }
@@ -329,7 +397,7 @@ export function createMcpServer() {
         dia: z.number().describe("Diastolic pressure"),
         hr: z.number().describe("Heart rate"),
         weight: z.number().optional().describe("Weight (kg; omit to keep the existing value)"),
-        date: z.string().optional().describe("Date (YYYY-MM-DD; omit to keep the existing date)"),
+        date: z.string().optional().describe("Measurement time as an ISO 8601 timestamp; a naive datetime or YYYY-MM-DD is read in your timezone. Omit to keep the existing date."),
       }),
     },
     async ({ id, sys, dia, hr, weight, date }, ctx) => {
@@ -342,7 +410,7 @@ export function createMcpServer() {
         dia: Number(dia),
         hr: Number(hr),
         weight: weight !== undefined ? Number(weight) : existing.weight,
-        date: date ?? existing.date,
+        date: date === undefined ? existing.date : resolveHealthRecordDate(date, user.timezone),
       });
       return toText({ ok: true, message: `Health record ${id} updated successfully!` });
     }
