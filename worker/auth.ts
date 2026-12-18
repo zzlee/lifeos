@@ -4,6 +4,8 @@ import type { D1Database, Env } from "./env";
 
 const SESSION_COOKIE = "lifeos_session";
 const OAUTH_STATE_TTL_MS = 1000 * 60 * 10;
+// 30 days: personal single-user app; 7 days forced a Google re-login weekly.
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const encoder = new TextEncoder();
 
 const sessionUserCache = new Map<string, { user: UserProfile; timestamp: number }>();
@@ -144,7 +146,7 @@ export function createLogoutResponse(): AuthMutationResponse {
 export function serializeSessionCookie(token: string): string {
   // Use SameSite=Lax and Secure for standard use. 
   // Since frontend and backend are now unified on the same domain, SameSite=Lax is sufficient and’s safer.
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800`;
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=${SESSION_TTL_MS / 1000}`;
 }
 
 export function clearSessionCookie(): string {
@@ -170,8 +172,6 @@ export async function getGoogleAuthStartUrl(env: Env, requestUrl: string): Promi
     redirect_uri: env.GOOGLE_REDIRECT_URI,
     response_type: "code",
     scope: "openid email profile",
-    access_type: "offline",
-    prompt: "consent",
     state,
   });
 
@@ -246,7 +246,7 @@ export async function completeGoogleOAuth(
     {
       user,
       provider: "google-ready",
-      exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
+      exp: Date.now() + SESSION_TTL_MS,
     },
     env.SESSION_SECRET,
   );
