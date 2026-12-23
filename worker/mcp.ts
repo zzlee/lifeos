@@ -20,6 +20,7 @@ import {
   deleteHealthRecord,
   getHealthById,
   getVaultItems,
+  getVaultSecret,
   createVaultItem,
   exportVault
 } from "./repository";
@@ -447,6 +448,25 @@ export function createMcpServer() {
       const { user, env } = getAuthContext(ctx);
       if (!env.DB) throw new Error("Database not bound");
       return toText(await getVaultItems(env.DB, user, limit ?? 20, offset ?? 0, { query }));
+    }
+  );
+
+  server.registerTool(
+    "vault_get",
+    {
+      description:
+        "Reveal ONE vault item's secret in plaintext by id (find ids with vault_ls). Prefer this over vault_export, which dumps every secret. Only call when the user asks to use that specific credential.",
+      inputSchema: z.object({
+        id: z.number().int().positive().describe("Vault item id from vault_ls"),
+      }),
+    },
+    async ({ id }, ctx) => {
+      const { user, env } = getAuthContext(ctx);
+      if (!env.DB) throw new Error("Database not bound");
+      if (!env.VAULT_MASTER_KEY) throw new Error("Vault master key not configured");
+      const item = await getVaultSecret(env.DB, user, id, env.VAULT_MASTER_KEY);
+      if (!item.secret) throw new Error(`Vault item ${id} not found`);
+      return toText(item);
     }
   );
 

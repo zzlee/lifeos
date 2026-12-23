@@ -186,17 +186,20 @@ export async function getVaultSecret(
   user: UserProfile,
   vaultId: number,
   vaultMasterKey: string,
-): Promise<{ secret: string; source: "d1" }> {
+): Promise<{ id: number; site: string; username: string; secret: string; source: "d1" }> {
   const record = await db
-    .prepare("SELECT secret_ciphertext, secret_iv FROM vault_items WHERE user_id = ? AND id = ?")
+    .prepare("SELECT site, username, secret_ciphertext, secret_iv FROM vault_items WHERE user_id = ? AND id = ?")
     .bind(user.id, vaultId)
-    .first<{ secret_ciphertext: string; secret_iv: string }>();
+    .first<{ site: string; username: string; secret_ciphertext: string; secret_iv: string }>();
 
   if (!record) {
-    return { secret: "", source: "d1" };
+    return { id: vaultId, site: "", username: "", secret: "", source: "d1" };
   }
 
   return {
+    id: vaultId,
+    site: record.site,
+    username: record.username,
     secret: await decryptSecret(record.secret_ciphertext, record.secret_iv, vaultMasterKey),
     source: "d1"
   };
